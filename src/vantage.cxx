@@ -388,6 +388,14 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
                  "through corners try increasing this value (default 0.0).")
             .withDefault(0.0);
 
+    const REAL boundary_reset_distance =
+        options["boundary_reset_distance"]
+            .doc("NESO-Particles setting: Distance at which particles are reset after "
+                 "boundary reflection, try increasing if particles at shallow glancing "
+                 "angles are escaping the domain (meters, default 1.0e-9m)")
+            .withDefault(1.0e-9)
+        / meters;
+
     const int ndim = 2;
     nsteps = options["nsteps"]
                  .doc("Number of VANTAGE steps per output timestep")
@@ -784,7 +792,7 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
 
     b2d = std::make_shared<PetscInterface::BoundaryInteraction2D>(
         sycl_target, neso_mesh, boundary_groups, boundary_intersection_tolerance);
-    reflection = std::make_shared<BoundaryReflection>(ndim, 1.0e-10);
+    reflection = std::make_shared<BoundaryReflection>(ndim, boundary_reset_distance);
   };
 
   // Initialisation
