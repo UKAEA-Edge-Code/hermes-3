@@ -336,35 +336,24 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
     neutral_species =
         options["neutral_species"].doc("Name of the neutral species to use in VANTAGE");
 
-    // Note we're using Options& to avoid copying the Options
-    Options& ion_species_opt =
-        options["ion_species"].doc("Name of the ion correspondng to the VANTAGE neutral "
-                                   "species. If unset, no plasma is read from the state");
+    coupling_mode = options["coupling_mode"]
+                        .doc("neutrals_only: VANTAGE runs without plasma. "
+                             "one_way_coupling: VANTAGE reads plasma of ion_species. "
+                             "two_way_coupling: VANTAGE also sends sources to plasma.")
+                        .withDefault(VantageCouplingMode::neutrals_only);
+    output_info.write("\tVANTAGE: coupling mode {:s}\n", toString(coupling_mode));
 
-    // Read plasma only if ions set.
-    // ion_species is the option content from ion_species_opt.
-    has_plasma = ion_species_opt.isSet();
-    if (has_plasma) {
-      ion_species = ion_species_opt.as<std::string>();
+    if (coupling_mode != VantageCouplingMode::neutrals_only) {
+      ion_species = options["ion_species"]
+                        .doc("Name of the ion corresponding to the VANTAGE neutral "
+                             "species. Needed unless coupling_mode = neutrals_only")
+                        .as<std::string>();
       output_info.write("\tVANTAGE: reading plasma of ion species '{:s}'\n", ion_species);
       // Same option and default as evolve_density, so the floors match
       ion_density_floor = alloptions[ion_species]["density_floor"]
                               .doc("Minimum density floor")
                               .withDefault(1e-7);
-    } else {
-      output_info.write("\tVANTAGE: no ion_species set, no plasma is read\n");
     }
-
-    two_way_coupling =
-        options["two_way_coupling"]
-            .doc("If true, enable VANTAGE sources to the Hermes-3 plasma. "
-                 "If false, the plasma is read-only. Needs ion_species to be set.")
-            .withDefault(false);
-    if (two_way_coupling and not has_plasma) {
-      throw BoutException("VANTAGE: two_way_coupling = true needs ion_species to be set");
-    }
-    output_info.write("\tVANTAGE: two-way coupling {:s}\n",
-                      two_way_coupling ? "enabled" : "disabled");
 
     linearise_sources =
         options["linearise_sources"]
@@ -377,7 +366,7 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
                  "their difference on the plasma side due to linearisation")
             .withDefault(false);
 
-    if (linearise_sources and not two_way_coupling) {
+    if (linearise_sources and coupling_mode != VantageCouplingMode::two_way_coupling) {
       throw BoutException("VANTAGE: linearise_sources = true needs two_way_coupling");
     }
 
@@ -402,7 +391,7 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
                  .withDefault(10);
     // Set from the output timestep in each advance_vantage()
     dt = 0.0;
-    if (two_way_coupling) {
+    if (coupling_mode == VantageCouplingMode::two_way_coupling) {
       setPermissions(readWrite("species:{ion}:density_source"));
       if (linearise_sources) {
         setPermissions(readOnly("species:{ion}:density", Regions::Interior));
@@ -1050,7 +1039,7 @@ int Vantage::advance_vantage(BoutReal time) {
 }
 
 void Vantage::transform_impl(GuardedOptions& state) {
-  if (two_way_coupling) {
+  if (coupling_mode == VantageCouplingMode::two_way_coupling) {
 
     // Correct the density source to account for
     Field3D S_linearised = Field3D(S_vantage);
@@ -1071,7 +1060,7 @@ void Vantage::transform_impl(GuardedOptions& state) {
 void Vantage::finally(const Options& state) {
 
   // Do not read from state if VANTAGE running standalone
-  if (!has_plasma) {
+  if (coupling_mode == VantageCouplingMode::neutrals_only) {
     return;
   }
 

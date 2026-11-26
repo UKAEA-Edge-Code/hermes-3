@@ -17,6 +17,8 @@
 using namespace NESO::Particles;
 using namespace VANTAGE::Reactions;
 
+BOUT_ENUM_CLASS(VantageCouplingMode, neutrals_only, one_way_coupling, two_way_coupling);
+
 // Need to declare empty struct because the Monitor needs it and it must be
 // before component construction as it has the monitor as a member.
 // See https://bout-dev.readthedocs.io/en/latest/user_docs/time_integration.html#monitoring-the-simulation-output
@@ -105,8 +107,9 @@ private:
   BoutReal previous_call_time; // Simulation time of the previous monitor call
   std::string neutral_species; // Neutral species to simulate with VANTAGE
   std::string ion_species;
-  bool has_plasma;       // Whether to read plasma fields from the state (ion_species set)
-  bool two_way_coupling; // Whether VANTAGE sources are also sent to the Hermes-3 plasma
+  // neutrals_only: no plasma read; one_way_coupling: plasma read-only;
+  // two_way_coupling: VANTAGE sources also sent to the plasma
+  VantageCouplingMode coupling_mode;
   bool linearise_sources;     // Whether Hermes-3 linearises S in Ni between VANTAGE calls
   BoutReal ion_density_floor; // density_floor of ion_species, as in evolve_density
   PetscLib petsc_lib; // Ensures PETSc is initialized for the lifetime of this component
