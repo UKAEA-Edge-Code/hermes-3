@@ -55,6 +55,7 @@ def extended_kinetic_mesh_test_input(
 
     [vantage]
     nsteps = {nsteps}
+    coupling_mode = one_way_coupling
     ion_species = d+
     neutral_species = d
     test_mass_conservation = true

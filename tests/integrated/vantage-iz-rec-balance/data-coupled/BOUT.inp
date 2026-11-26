@@ -93,7 +93,7 @@ temperature = 1.25  # [eV]
 
 [vantage]
 nsteps = 1
-two_way_coupling = true
+coupling_mode = two_way_coupling
 linearise_sources = false
 linearisation_correction = false
 diagnose_vantage = true

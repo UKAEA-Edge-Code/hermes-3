@@ -58,6 +58,7 @@ temperature = 2  # [eV]
 # so that it consumes all of the neutral particles in one go.
 nsteps = 3
 
+coupling_mode = one_way_coupling
 ion_species = d+
 neutral_species = d
 
