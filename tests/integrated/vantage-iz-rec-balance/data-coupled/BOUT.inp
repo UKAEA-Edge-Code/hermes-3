@@ -1,0 +1,119 @@
+nout = 35
+
+output_timestep = 1 * 95788
+timestep = output_timestep
+
+MZ = 1  # Z grid size
+
+[mesh]
+J = 1
+
+# Box 8 cm x 8 cm, 2 x 2 cells of 4 cm.
+nx = 6  # X grid size
+ny = 2  # Y grid size
+
+dx = 0.08/(nx-4)  # X mesh spacing
+dy = 0.08/ny  # Y mesh spacing
+dz = 1  # Unity in toroidal direction
+
+Rxy = 0.08*x
+Rxy_corners = 0.08*x - 0.5*dx
+Rxy_lower_right_corners = 0.08*x + 0.5*dx
+Rxy_upper_left_corners = 0.08*x - 0.5*dx
+Rxy_upper_right_corners = 0.08*x + 0.5*dx
+Zxy = 0.08*y/(2*pi)
+Zxy_corners = 0.08*y/(2*pi) - 0.5*dy
+Zxy_lower_right_corners = 0.08*y/(2*pi) - 0.5*dy
+Zxy_upper_left_corners = 0.08*y/(2*pi) + 0.5*dy
+Zxy_upper_right_corners = 0.08*y/(2*pi) + 0.5*dy
+
+[dmplex]
+test_dmplex_cell_volumes = true
+test_dmplex_cell_centres = true
+
+[solver]
+diagnose = true
+type = snes
+pc_type = lu
+
+max_timestep = output_timestep * 1
+timestep_control = pid_nonlinear_its
+target_its = 7
+kP = 0.7
+kI = 0.3
+kD = 0.0 # 0.15
+
+rtol = 1e-14
+atol = 1e-10
+stol = 0
+
+max_nonlinear_iterations = 10
+maxf = 2000
+maxl = 260
+matrix_free_operator = false
+lag_jacobian = 1  # Needed to reduce mass balance error
+jacobian_persists = false
+
+# Make initial timestep same as the output timestep.
+timestep = output_timestep
+max_snes_failures = 20
+scale_vars = true
+
+[petsc]
+snes_type = newtonls
+ksp_type = fgmres
+pc_factor_mat_solver_type = mumps
+snes_linesearch_type = basic
+
+# This prevents zero pivot when timesteps get very large.
+mat_mumps_icntl_24 = 1
+
+[hermes]
+components = (d+, e, vantage)
+Nnorm = 1e19
+
+[d+]
+type = evolve_density, fixed_temperature
+AA = 1
+charge = 1
+temperature = 1.25  # [eV]
+
+# Gaussian blob: 1e21 at the centre, 1e20 at the walls, Gaussian sigma 1.6 cm.
+# On the 2 x 2 grid every cell centre is the same distance from the blob
+# centre, so the start is uniform at 2.89e20 m^-3.
+[Nd+]
+function = (1e20 + 9e20 * exp(-((x - 0.5)^2 + (y/(2*pi) - 0.5)^2) / 0.08)) / hermes:Nnorm
+bndry_all = neumann
+
+[e]
+type = quasineutral, fixed_temperature
+AA = 1/1836
+charge = -1
+temperature = 1.25  # [eV]
+
+[vantage]
+nsteps = 1
+two_way_coupling = true
+linearise_sources = false
+linearisation_correction = false
+diagnose_vantage = true
+
+ion_species = d+
+neutral_species = d
+
+# Plasma-rich start: Nn = 1e17 m^-3. VANTAGE sets Nn = pressure / (e temperature),
+# so the pressure rises with the temperature to keep Nn.
+initial_neutral_pressure = 0.0200272079  # [Pa], Nn = 1e17 at 1.25 eV
+initial_neutral_temperature = 1.25
+
+test_mass_conservation = true
+
+npart_per_cell = 1
+rec_markers_per_cell = 1
+
+background_ion_Vy = 0
+
+remove_threshold = 1e-10
+merge_threshold = 10
+iz_rate_override = -1
+rec_rate_override = -1

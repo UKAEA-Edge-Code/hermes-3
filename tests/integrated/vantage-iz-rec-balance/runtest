@@ -8,9 +8,9 @@ import numpy as np
 import xhermes
 from boututils.run_wrapper import launch_safe, shell
 
-t0 = time()
+t_start = time()
 
-path = "data"
+NAME = "vantage-iz-rec-balance"
 
 """
 Adapted from the ionisation-recombination balance test in the VANTAGE-Reactions demo app.
@@ -29,10 +29,20 @@ by rearranging:
 Nn = (Ne * Ne * Krec) / (Ne * Kion)
 -> Nn = (Ne * Krec) / Kion
 
-In this test, we start from near-steady state neutral density and take three time steps.
-The test passes if the final neutral density is close enough to the expected value,
-and if the AMJUEL ionisation and recombination rates match expected values calculated
-from the JSON files in Python.
+Scenario 1 (data/): fixed plasma, one-way density coupling. We start from near-steady state
+neutral density and take three time steps. The test passes if the final neutral density
+is close enough to the expected value, and if the AMJUEL ionisation and recombination
+rates match expected values calculated from the JSON files in Python.
+
+Scenario 2 (data-coupled/): two-way density coupling in a 2 x 2 cell slab.
+two_way_coupling is enabled, and VANTAGE is communicating density sources from ionisation
+and recombination with Hermes-3.
+
+This is using the explicit timestepping method with no linearisation, ensuring that the
+particle balance can be well controlled.
+
+Requires SNES to not interpolate over output timesteps, or the timestep interpolation error
+will impact the particle balance.
 """
 
 
@@ -60,90 +70,102 @@ def load_hermes_amjuel_coeffs(json_path):
     return np.array(data["coeffs"])
 
 
+h4_2_1_5_coeffs = load_hermes_amjuel_coeffs(
+    "../../../json_database/AMJUEL_H.4_2.1.5.json"
+)
+h4_2_1_8_coeffs = load_hermes_amjuel_coeffs(
+    "../../../json_database/AMJUEL_H.4_2.1.8.json"
+)
+
+
+def nn_steady_state(Ne, Te):
+    """Steady-state Nn from Ne * Nn * Kiz = Ne * Ne * Krec, so Nn = Ne * Krec / Kiz."""
+    return Ne * calc_data(Ne, Te, h4_2_1_8_coeffs) / calc_data(Ne, Te, h4_2_1_5_coeffs)
+
+
+def run_scenario(path):
+    """Run Hermes-3 with the input in path; return its Hermes-3 and VANTAGE datasets."""
+    t0 = time()
+    s, out = launch_safe(f"./hermes-3 -d {path}", nproc=1, mthread=1, pipe=True)
+    if s != 0:
+        print(f" => {NAME} test failed in {path}: ")
+        print(out)
+        sys.exit(1)
+    print(f"{NAME} {path}: simulation took {time() - t0:.2f}s")
+
+    common = {
+        "inputfilepath": f"{path}/BOUT.inp",
+        "info": False,
+        "keep_xboundaries": False,
+        "keep_yboundaries": False,
+    }
+    # TODO: lazy_load doesn't support file pattern, it hardcodes standard
+    # dmp file names. This needs to be fixed in xBOUT. For now,
+    # lazy loading is disabled on the VANTAGE dumps.
+    ds_vantage = xhermes.open_hermesdataset(
+        datapath=f"{path}/BOUT.dmp.vantage.*.nc", lazy_load=False, **common
+    )
+    ds = xhermes.open_hermesdataset(datapath=f"{path}/BOUT.dmp.[0-9]*.nc", **common)
+    return ds, ds_vantage
+
+
+def particle_balance(ds, ds_vantage):
+    """Particle balance error at each output: the ions at output k+1 with the
+    neutrals at output k, each summed over the cells with the kinetic cell
+    areas, relative to the initial total."""
+    # One VANTAGE record per output (vantage:nsteps = 1)
+    np.testing.assert_allclose(
+        ds_vantage["t"].values,
+        ds["t"].values,
+        rtol=1e-12,
+        err_msg="VANTAGE records do not match the outputs!",
+    )
+    A = ds_vantage["neso_cell_areas"].values
+    I_i = (ds["Nd+"].squeeze("z").values * A).sum(axis=(1, 2))
+    I_n = (ds_vantage["Nn"].values * A).sum(axis=(1, 2))
+    return (I_i[1:] + I_n[:-1]) / (I_i[0] + I_n[0]) - 1
+
+
+def report(title, results):
+    """Print a header and one line per result."""
+    print(f"\n\n{title}\n{'-' * len(title)}\n")
+    for label, value in results.items():
+        print(f"{label} = {value:.4e}")
+    print("\n")
+
+
 ### Run test
 if not Path("hermes-3").is_file():
     shell("ln -s ../../../hermes-3 hermes-3")
 
-s, out = launch_safe(f"./hermes-3 -d {path}", nproc=1, mthread=1, pipe=True)
-
-if s != 0:
-    print(" => vantage-iz-rec-balance test failed: ")
-    print(out)
-    sys.exit(1)
-
-t_run = time()
-print(f"vantage-iz-rec-balance: simulation took {t_run - t0:.2f}s")
-
-### Analyse results
-# Load datasets
-# TODO: lazy_load doesn't support file pattern, it hardcodes standard
-# dmp file names. This needs to be fixed in xBOUT. For now,
-# lazy loading is disabled on the VANTAGE dumps.
-ds_vantage = xhermes.open_hermesdataset(
-    datapath=f"{path}/BOUT.dmp.vantage.*.nc",
-    inputfilepath=f"{path}/BOUT.inp",
-    info=False,
-    keep_xboundaries=False,
-    keep_yboundaries=False,
-    lazy_load=False,
-)
-ds = xhermes.open_hermesdataset(
-    datapath=f"{path}/BOUT.dmp.[0-9]*.nc",
-    inputfilepath=f"{path}/BOUT.inp",
-    info=False,
-    keep_xboundaries=False,
-    keep_yboundaries=False,
-)
+### Scenario 1: one-way density coupling (fixed plasma)
+# - Check AMJUEL recombination and ionisation rates
+# - Match steady state Nn against analytical prediction
+ds, ds_vantage = run_scenario("data")
 
 # Siz at t=-1 is calculated from Nn at t=-2 as it's in the kinetic step
 Siz = ds_vantage["Siz"].mean(dim=["x", "y"]).bout.final_time().values
 Srec = ds_vantage["Srec"].mean(dim=["x", "y"]).bout.final_time().values
 Nn = ds_vantage["Nn"].mean(dim=["x", "y"]).isel(t=-2).values
-
 # Plasma parameters come from the Hermes-3 output
 Te = ds["Te"].mean().values
 Ne = ds["Ne"].mean().values
 
+Kiz, Kiz_ref = abs(Siz) / Ne / Nn, calc_data(Ne, Te, h4_2_1_5_coeffs)
+Krec, Krec_ref = abs(Srec) / Ne / Ne, calc_data(Ne, Te, h4_2_1_8_coeffs)
+Nn_expected = nn_steady_state(Ne, Te)
 
-h4_2_1_5_coeffs = load_hermes_amjuel_coeffs(
-    "../../../json_database/AMJUEL_H.4_2.1.5.json"
+report(
+    "VANTAGE Iz-Rec balance test results",
+    {
+        "Krec / Kiz": Krec / Kiz,
+        "Expected Nn": Nn_expected,
+        "Actual Nn": Nn,
+        "(Kiz_AMJUEL - Kiz) / Kiz_AMJUEL": (Kiz_ref - Kiz) / Kiz_ref,
+        "(Krec_AMJUEL - Krec) / Krec_AMJUEL": (Krec_ref - Krec) / Krec_ref,
+        "(Nn_expected - Nn_actual) / Nn_expected": (Nn_expected - Nn) / Nn_expected,
+    },
 )
-
-h4_2_1_8_coeffs = load_hermes_amjuel_coeffs(
-    "../../../json_database/AMJUEL_H.4_2.1.8.json"
-)
-
-Kiz = abs(Siz) / Ne / Nn
-Krec = abs(Srec) / Ne / Ne
-
-Krec_ref = calc_data(Ne, Te, h4_2_1_8_coeffs)
-Kiz_ref = calc_data(Ne, Te, h4_2_1_5_coeffs)
-
-# Ionisation balance: Ne*Nn*Kiz = Ne*Ne*Krec
-# So: Nn = Krec*Ne/Kiz
-Nn_expected = Ne * Krec_ref / Kiz_ref
-print("\n\n")
-print("VANTAGE Iz-Rec balance test results")
-print("-----------------------------------\n")
-
-print(f"Krec / Kiz = {Krec / Kiz:.2e}")
-
-print(f"Expected Nn: {Ne * Krec_ref / Kiz_ref:.2e}")
-print(f"Actual Nn: {Nn:.2e}")
-
-print("\n--> Fractional errors:")
-Kiz_error = (Kiz_ref - Kiz) / Kiz_ref
-Krec_error = (Krec_ref - Krec) / Krec_ref
-Nn_error = (Nn_expected - Nn) / Nn_expected
-
-print(f"(Kiz_AMJUEL - Kiz) / Kiz_AMJUEL = {Kiz_error:.2e}")
-print(f"(Krec_AMJUEL - Krec) / Krec_AMJUEL = {Krec_error:.2e}")
-print(f"(Nn_expected - Nn_actual) / Nn_expected = {Nn_error:.2e}")
-
-t_final = time()
-print("\n")
-print(f"vantage-iz-rec-balance: analysis took {t_final - t_run:.2f}s")
-print(f"vantage-iz-rec-balance: overall test runtime {t_final - t0:.2f}s")
 
 np.testing.assert_allclose(
     Krec, Krec_ref, rtol=1e-12, err_msg="Recombination rate doesn't match AMJUEL!"
@@ -154,4 +176,33 @@ np.testing.assert_allclose(
 np.testing.assert_allclose(
     Nn, Nn_expected, rtol=5e-3, err_msg="Steady state Nn does not match!"
 )
-print("\n\n")
+
+### Scenario 2: two-way density coupling (evolving plasma density)
+# - Check steady-state Nn against analytical like scenario 1
+# - Additionally also check particle balance.
+ds, ds_vantage = run_scenario("data-coupled")
+
+balance = particle_balance(ds, ds_vantage)
+k_worst = int(np.argmax(np.abs(balance)))
+# Steady state at the final mean Ni (= Ne) and the fixed Te
+Nn = ds_vantage["Nn"].isel(t=-1).mean().values
+Nn_expected = nn_steady_state(
+    ds["Nd+"].isel(t=-1).mean().values, ds["Te"].mean().values
+)
+
+report(
+    "VANTAGE coupled Iz-Rec balance test results",
+    {
+        "Expected Nn": Nn_expected,
+        "Actual Nn": Nn,
+        "(Nn_expected - Nn_actual) / Nn_expected": (Nn_expected - Nn) / Nn_expected,
+        f"Largest particle balance error (output {k_worst})": balance[k_worst],
+    },
+)
+
+assert abs(balance[k_worst]) < 1e-8, "Particle balance error exceeds 1e-8!"
+np.testing.assert_allclose(
+    Nn, Nn_expected, rtol=5e-3, err_msg="Coupled steady state Nn does not match!"
+)
+
+print(f"{NAME}: overall test runtime {time() - t_start:.2f}s\n")
