@@ -205,7 +205,8 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
   // get NESO-Particles map derived from sf_kinetic_mesh, for recording indicies of cells after parallelisation
   dm_numbering_map.initalise_post_distribute(dm, sf_kinetic_mesh);
   // save the results for the map of serial to parallel (distributed) cell indices
-  const std::map<PetscInt,PetscInt> itri_cell_map = get_serial_to_parallel_cell_index_map(dm_numbering_map, basic_mesh_data, bout_mesh);
+  const std::map<PetscInt, PetscInt> itri_cell_map =
+      get_serial_to_parallel_cell_index_map(dm_numbering_map, basic_mesh_data, bout_mesh);
   // free the dm numbering map from NESO-Particles -- all useful data is stored in itri_cell_map
   dm_numbering_map.free();
   // label DMPlex boundaries
@@ -392,7 +393,7 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
     const int N_actual = static_cast<int>(particle_cell_ids.size());
     // use the 3D definition of sigma here, but note ndim = 2 for now
     auto velocities = NESO::Particles::normal_distribution(
-        N_actual, 2, 0.0, initial_neutral_thermal_speed, rng_vel);
+        N_actual, ndim, 0.0, initial_neutral_thermal_speed, rng_vel);
 
     int id_offset = 0;
     MPICHK(MPI_Exscan(&N_actual, &id_offset, 1, MPI_INT, MPI_SUM,

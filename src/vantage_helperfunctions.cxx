@@ -17,10 +17,9 @@ size_t get_num_cells_owned_bout_mesh(Mesh*& bout_mesh) {
   return num_cells_owned_bout_mesh;
 }
 
-std::map<PetscInt,PetscInt> get_serial_to_parallel_cell_index_map(
-  PetscInterface::DMPlexMeshCouplerDG0NumberingMap& nm,
-  VantageBasicMeshData& basic_mesh_data,
-  Mesh*& bout_mesh){
+std::map<PetscInt, PetscInt> get_serial_to_parallel_cell_index_map(
+    PetscInterface::DMPlexMeshCouplerDG0NumberingMap& nm,
+    VantageBasicMeshData& basic_mesh_data, Mesh*& bout_mesh) {
   // maps that define which triangles are present at a given (R,Z) cell
   Field2D& map_RZ_to_itriangle_0 = basic_mesh_data.map_RZ_to_itriangle_0;
   Field2D& map_RZ_to_itriangle_1 = basic_mesh_data.map_RZ_to_itriangle_1;
@@ -39,8 +38,7 @@ std::map<PetscInt,PetscInt> get_serial_to_parallel_cell_index_map(
 
 // initialise a DMPlexMeshCouplerDG0 for coupling the kinetic mesh to the BOUT++ mesh
 std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0>
-get_mesh_coupler(DM& dm,
-                const std::map<PetscInt,PetscInt>& itri_serial_to_parallel,
+get_mesh_coupler(DM& dm, const std::map<PetscInt, PetscInt>& itri_serial_to_parallel,
                  VantageBasicMeshData& basic_mesh_data, Mesh*& bout_mesh) {
   const size_t num_cells_owned_bout_mesh = get_num_cells_owned_bout_mesh(bout_mesh);
   // map the defines the coupling backward and forward transfers
@@ -69,12 +67,10 @@ get_mesh_coupler(DM& dm,
       ASSERT1(total_area > 0.0);
       // lower triangle
       coupler_map.at(static_cast<size_t>(icell))
-          .push_back({itri_serial_to_parallel.at(itri_0), 1.0,
-                      area_0 / total_area});
+          .push_back({itri_serial_to_parallel.at(itri_0), 1.0, area_0 / total_area});
       // upper triangle
       coupler_map.at(static_cast<size_t>(icell))
-          .push_back({itri_serial_to_parallel.at(itri_1), 1.0,
-                      area_1 / total_area});
+          .push_back({itri_serial_to_parallel.at(itri_1), 1.0, area_1 / total_area});
       icell += 1;
     }
   }
@@ -85,11 +81,10 @@ get_mesh_coupler(DM& dm,
 // initialise a DMPlexMeshCouplerDG0 for coupling the kinetic mesh to the BOUT++ mesh
 // in the special case where the backward weights are known constants
 // useful for checks and diagnostics
-std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0>
-get_mesh_coupler_constant_weights(DM& dm,
-                                  const std::map<PetscInt,PetscInt>& itri_serial_to_parallel,
-                                  VantageBasicMeshData& basic_mesh_data, Mesh*& bout_mesh,
-                                  REAL backward_weight_0, REAL backward_weight_1) {
+std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0> get_mesh_coupler_constant_weights(
+    DM& dm, const std::map<PetscInt, PetscInt>& itri_serial_to_parallel,
+    VantageBasicMeshData& basic_mesh_data, Mesh*& bout_mesh, REAL backward_weight_0,
+    REAL backward_weight_1) {
   const size_t num_cells_owned_bout_mesh = get_num_cells_owned_bout_mesh(bout_mesh);
   std::vector<std::vector<PetscInterface::DMPlexMeshCouplerDG0MapEntry>> coupler_map_0(
       static_cast<size_t>(num_cells_owned_bout_mesh));
@@ -100,14 +95,14 @@ get_mesh_coupler_constant_weights(DM& dm,
     for (int iy = bout_mesh->ystart; iy <= bout_mesh->yend; iy++) {
       // lower triangle
       coupler_map_0.at(static_cast<size_t>(icell))
-          .push_back(
-              {itri_serial_to_parallel.at(static_cast<PetscInt>(map_RZ_to_itriangle_0(ix, iy))),
-               1.0, backward_weight_0});
+          .push_back({itri_serial_to_parallel.at(
+                          static_cast<PetscInt>(map_RZ_to_itriangle_0(ix, iy))),
+                      1.0, backward_weight_0});
       // upper triangle
       coupler_map_0.at(static_cast<size_t>(icell))
-          .push_back(
-              {itri_serial_to_parallel.at(static_cast<PetscInt>(map_RZ_to_itriangle_1(ix, iy))),
-               1.0, backward_weight_1});
+          .push_back({itri_serial_to_parallel.at(
+                          static_cast<PetscInt>(map_RZ_to_itriangle_1(ix, iy))),
+                      1.0, backward_weight_1});
       icell += 1;
     }
   }
@@ -118,8 +113,7 @@ get_mesh_coupler_constant_weights(DM& dm,
 }
 
 std::vector<REAL> get_cell_volumes_on_plasma_mesh(
-    DM& dm,
-    const std::map<PetscInt,PetscInt>& itri_serial_to_parallel,
+    DM& dm, const std::map<PetscInt, PetscInt>& itri_serial_to_parallel,
     VantageBasicMeshData& basic_mesh_data,
     std::shared_ptr<PetscInterface::DMPlexInterface>& neso_mesh, Mesh*& bout_mesh) {
   const size_t num_cells_owned_bout_mesh = get_num_cells_owned_bout_mesh(bout_mesh);
@@ -130,8 +124,8 @@ std::vector<REAL> get_cell_volumes_on_plasma_mesh(
   std::vector<REAL> neso_cell_volumes_bmsh(num_cells_owned_bout_mesh);
   // first, make a mesh_coupler_dg0 object with unit weights
   const std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0> mesh_coupler_unit_weight =
-      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data, bout_mesh,
-                                        1.0, 1.0);
+      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data,
+                                        bout_mesh, 1.0, 1.0);
   // obtain a list of kinetic mesh cell volumes
   std::vector<double> neso_cell_volumes_kmsh(num_cells_owned_kinetic_mesh);
   for (size_t ic = 0; ic < num_cells_owned_kinetic_mesh; ic++) {
@@ -144,8 +138,7 @@ std::vector<REAL> get_cell_volumes_on_plasma_mesh(
 }
 
 std::vector<REAL> get_cell_vertices_on_plasma_mesh(
-    DM& dm,
-    const std::map<PetscInt,PetscInt>& itri_serial_to_parallel,
+    DM& dm, const std::map<PetscInt, PetscInt>& itri_serial_to_parallel,
     VantageBasicMeshData& basic_mesh_data,
     std::shared_ptr<PetscInterface::DMPlexInterface>& neso_mesh, Mesh*& bout_mesh) {
   const size_t num_cells_owned_bout_mesh = get_num_cells_owned_bout_mesh(bout_mesh);
@@ -168,13 +161,13 @@ std::vector<REAL> get_cell_vertices_on_plasma_mesh(
   // first, make a mesh_coupler_dg0 object with unit weights from the lower triangle, and zero weight
   // for the upper triangle
   const std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0> mesh_coupler_0 =
-      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data, bout_mesh,
-                                        1.0, 0.0);
+      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data,
+                                        bout_mesh, 1.0, 0.0);
   // second, make a mesh_coupler_dg0 object with unit weights from the upper triangle, and zero weight
   // for the lower triangle
   const std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0> mesh_coupler_1 =
-      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data, bout_mesh,
-                                        0.0, 1.0);
+      get_mesh_coupler_constant_weights(dm, itri_serial_to_parallel, basic_mesh_data,
+                                        bout_mesh, 0.0, 1.0);
   // obtain the cell coordinates for lower and upper triangles on the kinetic mesh
   std::vector<std::vector<REAL>> cell_vertices;
   std::vector<REAL> tri_cell_vertices_kmsh(ntri_vertices * ndim
@@ -303,7 +296,7 @@ REAL cell_length(std::vector<std::vector<REAL>>& cell_vertices, std::size_t iv1,
 }
 
 void check_cell_centres(Options& alloptions, DM& dm,
-                        const std::map<PetscInt,PetscInt>& itri_serial_to_parallel,
+                        const std::map<PetscInt, PetscInt>& itri_serial_to_parallel,
                         VantageBasicMeshData& basic_mesh_data,
                         std::shared_ptr<PetscInterface::DMPlexInterface>& neso_mesh,
                         Mesh*& bout_mesh, BoutReal absolute_tolerance,
