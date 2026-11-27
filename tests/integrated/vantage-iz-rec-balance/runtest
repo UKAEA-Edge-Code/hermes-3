@@ -47,17 +47,18 @@ by rearranging:
 Nn = (Ne * Ne * Krec) / (Ne * Kion)
 -> Nn = (Ne * Krec) / Kion
 
-Scenario 1 (data/): fixed plasma, one-way density coupling. We start from near-steady state
-neutral density and take three time steps. The test passes if the final neutral density
-is close enough to the expected value, and if the AMJUEL ionisation and recombination
-rates match expected values calculated from the JSON files in Python.
+Scenario 1 (data-one-way/): fixed plasma, one-way density coupling. 2x2 cell slab.
+The test passes if the final neutral density is close enough to the expected value,
+and if the AMJUEL ionisation and recombination rates match expected values calculated
+from the JSON files in Python.
 
-Scenario 2 (data-coupled/): two-way density coupling in a 2 x 2 cell slab.
-two_way_coupling is enabled, and VANTAGE is communicating density sources from ionisation
-and recombination with Hermes-3.
+Scenario 2 (data-coupled/): Same as scenario 1, but with two-way density coupling.
+VANTAGE is communicating density sources from ionisation and recombination with Hermes-3.
+Test passes if Nn meets its expected analytical equilibrium value, but also if the particle
+balance error is sufficiently small.
 
-This is using the explicit timestepping method with no linearisation, ensuring that the
-particle balance can be well controlled.
+The test is using the explicit timestepping method with no linearisation which enables a tight
+particle balance.
 
 Requires SNES to not interpolate over output timesteps, or the timestep interpolation error
 will impact the particle balance.
@@ -169,7 +170,7 @@ if not Path("hermes-3").is_file():
 ### Scenario 1: one-way density coupling (fixed plasma)
 # - Check AMJUEL recombination and ionisation rates
 # - Match steady state Nn against analytical prediction
-ds, ds_vantage = run_scenario("data")
+ds, ds_vantage = run_scenario("data-one-way")
 
 # Siz at t=-1 is calculated from Nn at t=-2 as it's in the kinetic step
 Siz = ds_vantage["Siz"].mean(dim=["x", "y"]).bout.final_time().values
