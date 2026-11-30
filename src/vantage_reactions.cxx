@@ -1,7 +1,9 @@
 #include "../include/vantage_reactions.hxx"
+#include <neso_particles.hpp>
 #include <reactions/reactions.hpp>
 
 using namespace VANTAGE::Reactions;
+using namespace NESO::Particles;
 
 // taken from https://github.com/ExCALIBUR-NEPTUNE/PENKNIFE/blob/dev/src/ParticleSystems/Reactions.cpp
 // at https://github.com/ExCALIBUR-NEPTUNE/PENKNIFE/commit/e93d4540a965c6de5b1f0b35a807315844e2f5bf
@@ -12,7 +14,7 @@ std::shared_ptr<AbstractReaction> specular_reflection(SYCLTargetSharedPtr sycl_t
 
   auto rate_data = FixedRateData(rate);
 
-  auto properties_map = get_default_map();
+  PropertiesMap properties_map;
   properties_map[VANTAGE::Reactions::default_properties.source_momentum] =
       "SURFACE_MOMENTUM_SOURCE";
   properties_map[VANTAGE::Reactions::default_properties.source_energy] =
