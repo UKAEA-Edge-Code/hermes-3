@@ -34,6 +34,7 @@
 #include "../include/vantage_diagnostics.hxx"
 #include "../include/vantage_dmplex.hxx"
 #include "../include/vantage_helperfunctions.hxx"
+#include "../include/vantage_reactions.hxx"
 #include <reactions/reactions.hpp>
 
 #ifndef NESO_PARTICLES_PETSC
@@ -647,6 +648,12 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
           std::make_shared<decltype(ionisation_reaction)>(ionisation_reaction));
     }
 
+    // Specular reflection
+
+    auto reflection = specular_reflection<2, 2>(sycl_target, main_species, seconds);
+    this->reaction_controller->add_reaction(reflection);
+    // this->reaction_controller->add_reaction(
+    //       std::make_shared<decltype(reflection)>(reflection));
     // Recombination reaction
     // ------------------------------------------------------------------------------
 
@@ -731,13 +738,13 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
     // ------------------------------------------------------------------------------
 
     // Create the boundary interaction objects
-    std::map<PetscInt, std::vector<PetscInt>> boundary_groups;
-    // boundary_groups[1] = {100, 200};
-    boundary_groups[1] = {100};
+    // std::map<PetscInt, std::vector<PetscInt>> boundary_groups;
+    // // boundary_groups[1] = {100, 200};
+    // boundary_groups[1] = {100};
 
-    b2d = std::make_shared<PetscInterface::BoundaryInteraction2D>(sycl_target, neso_mesh,
-                                                                  boundary_groups);
-    reflection = std::make_shared<BoundaryReflection>(ndim, 1.0e-10);
+    // b2d = std::make_shared<PetscInterface::BoundaryInteraction2D>(sycl_target, neso_mesh,
+    //                                                               boundary_groups);
+    // reflection = std::make_shared<BoundaryReflection>(ndim, 1.0e-10);
   };
 
   // Initialisation
@@ -790,13 +797,13 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
   }
 }
 
-void Vantage::apply_boundary_conditions(ParticleSubGroupSharedPtr aa) {
-  auto sub_groups = b2d->post_integration(aa);
-  for (auto& gx : sub_groups) {
-    reflection->execute(gx.second, Sym<REAL>("POSITION"), Sym<REAL>("VELOCITY"),
-                        Sym<REAL>("TSP"), b2d->previous_position_sym);
-  }
-}
+// void Vantage::apply_boundary_conditions(ParticleSubGroupSharedPtr aa) {
+//   auto sub_groups = b2d->post_integration(aa);
+//   for (auto& gx : sub_groups) {
+//     reflection->execute(gx.second, Sym<REAL>("POSITION"), Sym<REAL>("VELOCITY"),
+//                         Sym<REAL>("TSP"), b2d->previous_position_sym);
+//   }
+// }
 
 int VantageMonitor::call(Solver* UNUSED(solver), BoutReal time, int iter,
                          int UNUSED(nout)) {
@@ -844,7 +851,7 @@ int Vantage::advance_vantage(BoutReal UNUSED(time)) {
         Access::write(Sym<REAL>("TSP")))
         ->execute();
   };
-  auto lambda_pre_advection = [&](auto aa) { b2d->pre_integration(aa); };
+  //   auto lambda_pre_advection = [&](auto aa) { b2d->pre_integration(aa); };
   auto lambda_find_partial_moves = [&](auto aa) {
     return static_particle_sub_group(
         aa, [dt_local](auto TSP) { return TSP.at(0) < dt_local; },
@@ -857,14 +864,14 @@ int Vantage::advance_vantage(BoutReal UNUSED(time)) {
   };
   auto lambda_apply_timestep = [&](auto aa) {
     lambda_apply_timestep_reset(aa);
-    lambda_pre_advection(aa);
+    // lambda_pre_advection(aa);
     lambda_apply_advection_step(aa);
-    this->apply_boundary_conditions(aa);
+    // this->apply_boundary_conditions(aa);
     aa = lambda_find_partial_moves(aa);
     while (lambda_partial_moves_remaining(aa)) {
-      lambda_pre_advection(aa);
+      //   lambda_pre_advection(aa);
       lambda_apply_advection_step(aa);
-      this->apply_boundary_conditions(aa);
+      //   this->apply_boundary_conditions(aa);
       aa = lambda_find_partial_moves(aa);
     }
   };
@@ -951,7 +958,7 @@ void Vantage::outputVars(Options& UNUSED(state)) {}
 
 // Destructor to handle VANTAGE related cleanup
 Vantage::~Vantage() {
-  b2d->free();              // NESO-Particles boundary interaction object
+  //   b2d->free();              // NESO-Particles boundary interaction object
   neso_mesh->free();        // DMPlex interface
   PETSCCHK(DMDestroy(&dm)); // DMPlex mesh
   sycl_target->free();      // VANTAGE compute target

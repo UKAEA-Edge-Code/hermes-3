@@ -48,3 +48,7 @@ std::shared_ptr<AbstractReaction> specular_reflection(SYCLTargetSharedPtr sycl_t
     return reflection;
   }
 }
+
+template std::shared_ptr<AbstractReaction>
+specular_reflection<2, 2>(SYCLTargetSharedPtr sycl_target, Species reflected_species,
+                          REAL rate);
