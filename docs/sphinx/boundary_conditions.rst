@@ -281,6 +281,35 @@ The yield as a function of the ion impact energy :math:`E_i` is
 where :math:`\gamma_{max}` is set by ``ion_ee_gamma_max``, :math:`E_{th}` by ``ion_ee_E_th``,
 :math:`E_{max}` by ``ion_ee_E_max``, and :math:`p` by ``ion_ee_p``.
 
+
+Bohm condition smoothing
+""""""""""""""""""""""""
+The Bohm condition is applied to the ion velocity at the sheath, allowing for supersonic flow via
+
+.. math::
+   v_{\parallel,i}^{sheath} = \max\left(C_s, v_{\parallel,i}\right)
+
+where :math:`C_s` is the sound speed and :math:`v_{\parallel,i}>0` here results in flow into the sheath. This function
+is non-smooth at :math:`v_{\parallel_i}^{sheath} = C_s`, which can pose problems for the implicit solver
+(e.g. in 3D turbulence simulations), resulting in slow convergence. The solution is to smooth the transition to
+supersonic flow using a modified Bohm condition,
+
+.. math::
+   v_{\parallel,i}^{sheath} = \frac{1}{2}\left(C_s + v_{\parallel,i} + \sqrt{(C_s - v_{\parallel,i})^2 + (\delta C_s)^2 } \right)
+
+where :math:`\delta` is a smoothing factor. For :math:`\delta=0` (the default), no smoothing is applied. For :math:`\delta>0`,
+this function does result in higher fluxes into the sheath for :math:`v_{\parallel_i}^{sheath}` close to the threshold by a
+maximum factor of :math:`\delta/2`. In practice only very moderate smoothing is required, :math:`\delta \sim 0.005`
+
+This setting is controlled in the input file using `bohm_smoothing`:
+
+
+.. code-block:: ini
+
+   [sheath_boundary]
+   bohm_smoothing = 0.005
+
+
 .. _sec-sheath_boundary_insulating:
 
 sheath_boundary_insulating
@@ -288,12 +317,7 @@ sheath_boundary_insulating
 
 WIP
 
-.. _sec-noflow_boundary:
 
-noflow_boundary
-^^^^^^^^^^^^^^^
-
-WIP
 
 .. _sec-recycling:
 
@@ -477,10 +501,169 @@ and `neutral_pump` flags.
 .. doxygenstruct:: Recycling
    :members:
 
-.. _sec-binormal_stpm:
+.. _sec-neutral_bc:
+
+Neutrals
+~~~~~~~~~~~~~~~
+
+.. _sec-1d_neutral_bc:
+
+1D boundary conditions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In 1D, neutral density, pressure and momentum equations are implemented through the same components as plasma, i.e. `evolve_density`,
+`evolve_pressure` and `evolve_momentum`.
+The optional `neutral_parallel_diffusion` component is responsible
+for emulating cross-field diffusion. Boundary conditions on the evolved variables are set by the `noflow_boundary` component (see
+:ref:`sec-noflow_boundary`).
+Note that sources related to recycling and neutral wall reflection are calculated in the same way across all dimensionalities
+in the `recycling` and `neutral_boundary` components, respectively.
+
+.. _sec-neutral_mixed_bc:
+
+2D/3D boundary conditions (neutral_mixed)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+`neutral_mixed` allows user-settable boundary conditions for neutral density, pressure, temperature, velocity and momentum
+as well as the cross-field diffusion coefficients `Dnn`, `kappa_n` and `eta_n`. On Y boundaries with the sheath present
+(i.e. if `sheath_ydown` or `sheath_yup` are true), these are overridden with hardcoded sheath boundary conditions which
+are currently not user-settable.
+
+By default, `neutral_mixed` does not allow any losses of density, pressure or momentum through boundaries.
+Note that neutral reflection losses are handled as sources by the `neutral_boundary` component, while recycling sources
+are implemented in the `recycling` component.
+
+The default settings are:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 20 20 60
+
+   * - Field
+     - Default
+     - Default (sheath)
+     - Notes
+   * - ``Dnn``, ``kappa_n``, ``eta_n``
+     - ``neumann``
+     - ``dirichlet(0)``
+     - ``kappa_n`` and ``eta_n`` inherit ``Dnn`` setting by default, but ``kappa_n`` and ``eta_n`` are additionally zeroed at the sheath by default.
+   * - ``N``
+     - ``neumann``
+     - ``free_o2``
+     - The density is additionally floored to 0 at the sheath.
+   * - ``P``, ``T``
+     - ``neumann``
+     - ``neumann``
+     - Disables conduction and pressure advection across all boundaries.
+   * - ``V``, ``NV``
+     - ``neumann``
+     - ``dirichlet(0)``
+     - Disables viscosity through radial boundaries. Disables advection of N, P and NV through target.
+
+Allowing conduction and viscosity through the sheath boundary (defined by whether ``sheath_ydown`` or ``sheath_yup`` is set)
+is controlled using the ``zero_sheath_conductivity`` and ``zero_sheath_viscosity`` settings, both defaulting to ``true``.
+
+
+The transport of particles, energy or momentum through the core,
+SOL or PFR boundaries can be enabled by changing the radial boundary conditions.
+
+Since radial advective transport is driven by pressure diffusion, enabling radial boundary fluxes requires:
+
+- A positive diffusion coefficient at the boundary (met by default thanks to the `neumann` on the coefficients)
+- A non-zero pressure gradient through the boundary (unmet by default thanks to the `neumann` on evolved variables)
+
+A non-zero gradient at the boundary can be achieved with several boundary conditions, including `dirichlet`, `free_o2` or `decaylength`.
+Care must be taken to ensure consistent behaviour across all evolved equations; a non-zero pressure gradient
+will allow the advection of density, pressure and momentum irrespective of the density and momentum boundary conditions.
+Separately from this, conduction and viscosity through the boundary can be enabled through a non-zero boundary condition
+in the temperature and velocity, respectively.
+
+
+.. _sec-neutral_boundary:
+
+neutral_boundary
+^^^^^^^^^^^^^^^^
+
+Sets Y (sheath/target) boundary conditions on neutral particle
+density, temperature and pressure. A no-flow boundary condition
+is set on parallel velocity and momentum. It is a species-specific
+component and so goes in the list of components for the species
+that the boundary condition should be applied to.
+
+Just like ions can undergo fast and thermal recycling, neutrals can undergo fast or thermal
+reflection at the wall. In edge codes using the kinetic neutral code EIRENE, this is typically
+controlled by the `TRIM database <https://www.eirene.de/old_eirene/html/surface_data.html>`_.
+Hermes-3 features a simpler implementation for a constant, user-set fast reflection fraction :math:`R_{f}`
+and energy reflection coefficient :math:`\alpha_{n}` based on the approach in the thesis of D.Power 2023.
+
+The two types of reflection are as follows:
+
+- Fast reflection, where a neutral atom hits the wall and reflects having lost some energy,
+- Thermal reflection, where a neutral atom hits the wall, recombines into a molecule, and then
+  is assumed to immediately dissociate at the Franck Condon dissociation temperature
+  (3eV by default).
+
+They are both implemented as a neutral energy sink calculated
+from the cooling heat flux :math:`Q_{cool}`:
+
+.. math::
+   \begin{aligned}
+   Q_{cool} &= Q_{inc} - Q_{fast_refl} - Q_{th_refl}  \\
+   Q_{incident} &= 2n_{n} T_{n} v_{th}^{x}  \\
+   Q_{fast} &= 2n_{n} T_{n} v_{th}^{x} (R_{f} \alpha_{n}) \\
+   Q_{thermal} &= T_{FC} n_{n} v_{th}^{x} (1 - R_{f}) \\
+   v_{th}^{x} &= \frac{1}{4}\sqrt{\frac{8k_{B}T_{n}}{\pi m_{n}}}
+   \end{aligned}
+
+Where :math:`Q_{incident}` is the neutral heat flux incident on the wall, :math:`Q_{fast}` is the
+returning heat flux from fast reflection, :math:`Q_{thermal}` is the returning heat flux from thermal reflection
+and :math:`T_{FC}` is the Franck-Condon dissociation temperature, set in eV with the option
+``thermal_refl_temperature`` (default 3eV). The same value is used at all walls (target, SOL and PFR).
+Note that the fast and incident heat flux are both of a Maxwellian distribution, and so their
+formula corresponds to the 1 dimensional static Maxwellian heat flux and :math:`v_{th}^{x}` the
+corresponding 1D static Maxwellian thermal velocity (Stangeby p.69).
+The thermal heat flux represents a monoenergetic distribution at :math:`T_{n}=T_{FC}` and
+is therefore calculated with a simpler formula.
+
+
+Since different regions of the tokamak feature different incidence angles and may feature
+different materials, the energy reflection coefficient and the fast reflection fraction
+can be set individually for the target, PFR and SOL walls. The default values are 0.75
+for :math:`\alpha_{n}` and 0.8 for :math:`R_{r}` and correspond to approximate values for
+tungsten for incidence angles seen at the target. (Power, 2023)
+
+Here are the options set to their defaults. Note that the SOL and PFR are set to have no
+reflection by default so that it is compatible with a model of any dimensionality which has a target.
+
+.. code-block:: ini
+
+   [hermes]
+   components = d
+
+   [d]
+   type = ... , neutral_boundary
+
+   neutral_boundary_sol = true
+   neutral_boundary_pfr = true
+   neutral_boundary_upper_y = true
+   neutral_boundary_lower_y = true
+
+   target_energy_refl_factor = 0.75
+   sol_energy_refl_factor = 0.75
+   pfr_energy_refl_factor = 0.75
+
+   target_fast_refl_fraction = 0.80
+   sol_fast_refl_fraction = 0.80
+   pfr_fast_refl_fraction = 0.80
+
+   thermal_refl_temperature = 3.0  # Franck-Condon temperature [eV]
+
+.. doxygenstruct:: NeutralBoundary
+   :members:
+
 
 Others
 ~~~~~~~~~~~~~~~
+.. _sec-noflow_boundary:
 
 noflow_boundary
 ^^^^^^^^^^^^^^^
@@ -524,83 +707,6 @@ The implementation is in `NoFlowBoundary`:
 .. doxygenstruct:: NoFlowBoundary
    :members:
 
-.. _sec-neutral_boundary:
-
-neutral_boundary
-^^^^^^^^^^^^^^^^
-
-Sets Y (sheath/target) boundary conditions on neutral particle
-density, temperature and pressure. A no-flow boundary condition
-is set on parallel velocity and momentum. It is a species-specific
-component and so goes in the list of components for the species
-that the boundary condition should be applied to.
-
-Just like ions can undergo fast and thermal recycling, neutrals can undergo fast or thermal
-reflection at the wall. In edge codes using the kinetic neutral code EIRENE, this is typically
-controlled by the `TRIM database <https://www.eirene.de/old_eirene/html/surface_data.html>`_.
-Hermes-3 features a simpler implementation for a constant, user-set fast reflection fraction :math:`R_{f}`
-and energy reflection coefficient :math:`\alpha_{n}` based on the approach in the thesis of D.Power 2023.
-
-The two types of reflection are as follows:
-
-- Fast reflection, where a neutral atom hits the wall and reflects having lost some energy,
-- Thermal reflection, where a neutral atom hits the wall, recombines into a molecule, and then
-  is assumed to immediately dissociate at the Franck Condon dissociation temperature of 3eV.
-
-They are both implemented as a neutral energy sink calculated
-from the cooling heat flux :math:`Q_{cool}`:
-
-.. math::
-   \begin{aligned}
-   Q_{cool} &= Q_{inc} - Q_{fast_refl} - Q_{th_refl}  \\
-   Q_{incident} &= 2n_{n} T_{n} v_{th}^{x}  \\
-   Q_{fast} &= 2n_{n} T_{n} v_{th}^{x} (R_{f} \alpha_{n}) \\
-   Q_{thermal} &= T_{FC} n_{n} v_{th}^{x} (1 - R_{f}) \\
-   v_{th}^{x} &= \frac{1}{4}\sqrt{\frac{8k_{B}T_{n}}{\pi m_{n}}}
-   \end{aligned}
-
-Where :math:`Q_{incident}` is the neutral heat flux incident on the wall, :math:`Q_{fast}` is the
-returning heat flux from fast reflection, :math:`Q_{thermal}` is the returning heat flux from thermal reflection
-and :math:`T_{FC}` is the Franck-Condon dissociation temperature, currently hardcoded to 3eV.
-Note that the fast and incident heat flux are both of a Maxwellian distribution, and so their
-formula corresponds to the 1 dimensional static Maxwellian heat flux and :math:`v_{th}^{x}` the
-corresponding 1D static Maxwellian thermal velocity (Stangeby p.69).
-The thermal heat flux represents a monoenergetic distribution at :math:`T_{n}=T_{FC}` and
-is therefore calculated with a simpler formula.
-
-
-Since different regions of the tokamak feature different incidence angles and may feature
-different materials, the energy reflection coefficient and the fast reflection fraction
-can be set individually for the target, PFR and SOL walls. The default values are 0.75
-for :math:`\alpha_{n}` and 0.8 for :math:`R_{r}` and correspond to approximate values for
-tungsten for incidence angles seen at the target. (Power, 2023)
-
-Here are the options set to their defaults. Note that the SOL and PFR are set to have no
-reflection by default so that it is compatible with a model of any dimensionality which has a target.
-
-.. code-block:: ini
-
-   [hermes]
-   components = d
-
-   [d]
-   type = ... , neutral_boundary
-
-   neutral_boundary_sol = true
-   neutral_boundary_pfr = true
-   neutral_boundary_upper_y = true
-   neutral_boundary_lower_y = true
-
-   target_energy_refl_factor = 0.75
-   sol_energy_refl_factor = 0.75
-   pfr_energy_refl_factor = 0.75
-
-   target_fast_refl_fraction = 0.80
-   sol_fast_refl_fraction = 0.80
-   pfr_fast_refl_fraction = 0.80
-
-.. doxygenstruct:: NeutralBoundary
-   :members:
 
 Sources
 -------------------
