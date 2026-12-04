@@ -139,9 +139,9 @@ def run_scenario(path):
 
 
 def particle_balance(ds, ds_vantage):
-    """Particle balance error at each output: the ions at output k+1 with the
-    neutrals at output k, each summed over the cells with the kinetic cell
-    areas, relative to the initial total."""
+    """Particle balance error at each output k: the ions and the neutrals at
+    output k, each summed over the cells with the kinetic cell areas, relative
+    to the initial total."""
     # One VANTAGE record per output (vantage:nsteps = 1)
     np.testing.assert_allclose(
         ds_vantage["t"].values,
@@ -152,7 +152,7 @@ def particle_balance(ds, ds_vantage):
     A = ds_vantage["neso_cell_areas"].values
     I_i = (ds["Nd+"].squeeze("z").values * A).sum(axis=(1, 2))
     I_n = (ds_vantage["Nn"].values * A).sum(axis=(1, 2))
-    return (I_i[1:] + I_n[:-1]) / (I_i[0] + I_n[0]) - 1
+    return (I_i + I_n) / (I_i[0] + I_n[0]) - 1
 
 
 def report(title, results):
