@@ -17,6 +17,8 @@
 using namespace NESO::Particles;
 using namespace VANTAGE::Reactions;
 
+BOUT_ENUM_CLASS(VantageCouplingMode, neutrals_only, one_way_coupling, two_way_coupling);
+
 // Need to declare empty struct because the Monitor needs it and it must be
 // before component construction as it has the monitor as a member.
 // See https://bout-dev.readthedocs.io/en/latest/user_docs/time_integration.html#monitoring-the-simulation-output
@@ -46,17 +48,22 @@ struct Vantage : public NamedComponent<Vantage> {
   void outputVars(Options& state) override;
 
   // Function with the kinetic loop.
-  // time is the normalised VANTAGE monitor frequency.
+  // time is the simulation time of the monitor call. Each call advances the
+  // neutrals over [time, time + coupling_timestep].
   int advance_vantage(BoutReal time);
+  // Initialisation that needs plasma data, called by the monitor at iteration 0.
+  void initialise_from_plasma(BoutReal time);
 
   static constexpr auto type = "vantage";
 
 private:
   bool test_mass_conservation;
   bool diagnose_vantage;
-  BoutReal particle_time;
+  bool linearisation_correction;
   BoutReal N_w;
-  REAL dt;
+  REAL dt; // VANTAGE step = coupling_timestep / nsteps
+  // Time between VANTAGE calls. For now, set equal to the output timestep.
+  BoutReal coupling_timestep;
   BoutReal charge;
   BoutReal AA; // mass
   BoutReal initial_neutral_density;
@@ -67,12 +74,27 @@ private:
   Mesh* bout_mesh; // Pointer to the BOUT++ mesh object
   // Diagnostic variables on the kinetic mesh, for testing
   std::vector<REAL> neutral_density, total_density;
-  std::vector<REAL> ion_density_kmsh;
+  std::vector<REAL> virtual_ion_density_kmsh;
   // Field2D for storing plasma data coming from the plasma mesh, that will be evaluated
   // on to the kinetic mesh, and then on to the particles themselves.
-  Field2D electron_density, electron_temperature;
-  Field2D ion_density, ion_temperature;
+  Field2D Ne, Te;
+  Field2D Ni, Ti;
   std::vector<Field2D> ion_velocity;
+  // VANTAGE's own ion inventory, updated by Siz + Srec. Used only for the
+  // mass conservation check and diagnostics, never sent to the particles.
+  Field2D virtual_ion_density;
+  // Total density source averaged over VANTAGE call
+  Field2D S_vantage;
+  // Recombination part of dS/dNi in each cell, averaged over the VANTAGE call
+  Field2D dS_dNi;
+  // Ion density VANTAGE used in its last call: the linearisation point
+  Field2D Ni_vantage;
+  // Integral of the Hermes-3 density source over plasma iterations
+  Field3D intS_hermes;
+  Field3D intS_hermes_previous;
+  Field2D intS_difference;
+  Field2D intS_vantage_change;
+  Field2D intS_hermes_change;
   // a threshold density, for reactions between neutrals and the plasma
   REAL electron_density_threshold;
   BoutReal total_mass_initial, total_mass;
@@ -83,8 +105,18 @@ private:
   // x and y cells in the BOUT++ mesh (excluding guards)
   std::vector<REAL> neso_mesh_cell_volumes_on_plasma_mesh;
 
+  // Physics
+  BoutReal particle_time;      // Simulation time the neutrals have been advanced to
+  std::string neutral_species; // Neutral species to simulate with VANTAGE
+  std::string ion_species;
+  // neutrals_only: no plasma read; one_way_coupling: plasma read-only;
+  // two_way_coupling: VANTAGE sources also sent to the plasma
+  VantageCouplingMode coupling_mode;
+  bool linearise_sources;     // Whether Hermes-3 linearises S in Ni between VANTAGE calls
+  BoutReal ion_density_floor; // density_floor of ion_species, as in evolve_density
   PetscLib petsc_lib; // Ensures PETSc is initialized for the lifetime of this component
 
+  // DMPLex/VANTAGE stuff
   DM dm;
   std::shared_ptr<PetscInterface::DMPlexInterface> neso_mesh;
   std::shared_ptr<SYCLTarget> sycl_target;
