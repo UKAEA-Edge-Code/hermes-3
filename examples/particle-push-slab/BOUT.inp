@@ -56,11 +56,17 @@ charge = -1
 [vantage]
 nsteps = 1
 test_mass_conservation = true
+
+neutral_species = d
+coupling_mode = neutrals_only
+
 npart_per_cell = 20
-background_ion_density = 1e19
-background_ion_temperature = 50
+rec_markers_per_cell = 1
+
 background_ion_Vy = 1
 remove_threshold = 1.0e-10
 merge_threshold = 1.0e-10
+
+# Disable reactions
 iz_rate_override = 0.0
 rec_rate_override = 0.0
