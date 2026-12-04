@@ -20,6 +20,7 @@ Hermes-3 documentation
    solver_numerics
    equations
    boundary_conditions
+   kinetic_neutrals
    reactions
    closure
    feedback_control
