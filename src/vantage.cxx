@@ -387,10 +387,14 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
 
     const int ndim = 2;
     nsteps = options["nsteps"]
-                 .doc("Number of VANTAGE steps per output timestep")
+                 .doc("Number of VANTAGE steps per coupling timestep")
                  .withDefault(10);
-    // Set from the output timestep in each advance_vantage()
-    dt = 0.0;
+    // Coupling timestep currently constrained to be the same as output timestep.
+    // Same default as BOUT++ solver.
+    coupling_timestep = alloptions["solver"]["output_step"].withDefault(
+        alloptions["timestep"].withDefault(1.0));
+    // VANTAGE substep size
+    dt = coupling_timestep / nsteps;
     if (coupling_mode == VantageCouplingMode::two_way_coupling) {
       setPermissions(readWrite("species:{ion}:density_source"));
       if (linearise_sources) {
@@ -825,8 +829,6 @@ void Vantage::apply_boundary_conditions(ParticleSubGroupSharedPtr aa) {
 // Initialisation/construction that needs the plasma from the state.
 // Executed during the first monitor call (iteration 0)
 void Vantage::initialise_from_plasma(BoutReal time) {
-  previous_call_time = time;
-
   // update particle properties from the plasma
   update_particle_properties_from_plasma(data_transfer, A_particle_group, Ni, Ti,
                                          ion_velocity, Ne, Te);
@@ -851,27 +853,33 @@ void Vantage::initialise_from_plasma(BoutReal time) {
   total_mass_initial += calculate_total_mass(virtual_ion_density,
                                              this->neso_mesh_cell_volumes_on_plasma_mesh);
 
-  // Initialise particle time
-  particle_time = 0.0;
+  // Initialise particle time at the simulation time, so the VANTAGE dump
+  // times match the Hermes-3 output times
+  particle_time = time;
   diagnostics_manager->write_bout_diagnostics(virtual_ion_density, particle_time);
 }
 
-int VantageMonitor::call(Solver* UNUSED(solver), BoutReal time, int iter,
-                         int UNUSED(nout)) {
+int VantageMonitor::call(Solver* UNUSED(solver), BoutReal time, int iter, int nout) {
 
-  // At the 0th timestep (before the first timestep), finish the initialisation.
+  // At the 0th timestep (before the first timestep), finish the initialisation
   if (iter == 0) {
     vantage->initialise_from_plasma(time);
-    return 0;
   }
-  return vantage->advance_vantage(time);
+  // Compute the sources for the next coupling step, if there is one
+  if (iter < nout) {
+    return vantage->advance_vantage(time);
+  }
+  return 0;
 }
 
 // Function called by the Monitor to advance kinetic neutrals for some number of VANTAGE timesteps
 int Vantage::advance_vantage(BoutReal time) {
-  // VANTAGE runs once per output, so its steps span the output timestep
-  dt = (time - previous_call_time) / nsteps;
-  previous_call_time = time;
+  // Catch any bugs that would make steps go out of sync
+  if (std::abs(time - particle_time) > 1e-6 * coupling_timestep) {
+    throw BoutException("VANTAGE: called at t = {}, but the neutrals are at t = {}. "
+                        "VANTAGE calls must be coupling_timestep = {} apart.",
+                        time, particle_time, coupling_timestep);
+  }
 
   // Send plasma data to recombination markers
   update_particle_properties_from_plasma(data_transfer, marker_group, Ni, Ti,

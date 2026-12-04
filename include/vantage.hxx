@@ -48,7 +48,8 @@ struct Vantage : public NamedComponent<Vantage> {
   void outputVars(Options& state) override;
 
   // Function with the kinetic loop.
-  // time is the simulation time of the monitor call.
+  // time is the simulation time of the monitor call. Each call advances the
+  // neutrals over [time, time + coupling_timestep].
   int advance_vantage(BoutReal time);
   // Initialisation that needs plasma data, called by the monitor at iteration 0.
   void initialise_from_plasma(BoutReal time);
@@ -60,7 +61,9 @@ private:
   bool diagnose_vantage;
   bool linearisation_correction;
   BoutReal N_w;
-  REAL dt; // VANTAGE step = output timestep / nsteps
+  REAL dt; // VANTAGE step = coupling_timestep / nsteps
+  // Time between VANTAGE calls. For now, set equal to the output timestep.
+  BoutReal coupling_timestep;
   BoutReal charge;
   BoutReal AA; // mass
   BoutReal initial_neutral_density;
@@ -103,8 +106,7 @@ private:
   std::vector<REAL> neso_mesh_cell_volumes_on_plasma_mesh;
 
   // Physics
-  BoutReal particle_time;
-  BoutReal previous_call_time; // Simulation time of the previous monitor call
+  BoutReal particle_time;      // Simulation time the neutrals have been advanced to
   std::string neutral_species; // Neutral species to simulate with VANTAGE
   std::string ion_species;
   // neutrals_only: no plasma read; one_way_coupling: plasma read-only;
