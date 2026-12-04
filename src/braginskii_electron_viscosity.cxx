@@ -31,10 +31,16 @@ BraginskiiElectronViscosity::BraginskiiElectronViscosity(const std::string& name
                         .withDefault(-1.0);
 
   diagnose = options["diagnose"].doc("Output diagnostics?").withDefault<bool>(false);
+
+  precondition = options["precondition"]
+                     .doc("Apply parallel viscosity preconditioner")
+                     .withDefault<bool>(false);
+  if (precondition) {
+    setPermissions(readWrite("species:e:eta_par"));
+  }
 }
 
 void BraginskiiElectronViscosity::transform_impl(GuardedOptions& state) {
-
   GuardedOptions species = state["species"]["e"];
 
   if (!isSetFinal(species["pressure"], "electron_viscosity")) {
@@ -79,10 +85,19 @@ void BraginskiiElectronViscosity::transform_impl(GuardedOptions& state) {
   }
 
   // Save term for output diagnostic
-  viscosity =
-      sqrtB
-      * FV::Div_par_K_Grad_par(Field3DParallel{eta / Bxy}, Field3DParallel{sqrtB * V});
+  if (eta.isFci()) {
+    Field3D dummy;
+    viscosity = sqrtB * Div_par_K_Grad_par_mod(eta / Bxy, sqrtB * V, dummy, true);
+
+  } else {
+    viscosity = sqrtB * FV::Div_par_K_Grad_par(eta / Bxy, sqrtB * V);
+  }
+
   add(species["momentum_source"], viscosity);
+  if (precondition) {
+    // Coefficient for EvolveMomentum::precon (same field-line form as the ions)
+    set(species["eta_par"], eta);
+  }
 }
 
 void BraginskiiElectronViscosity::outputVars(Options& state) {
