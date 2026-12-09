@@ -215,6 +215,8 @@ if(HERMES_USE_VANTAGE)
     include/vantage_sources.hxx
     src/vantage_diagnostics.cxx
     include/vantage_diagnostics.hxx
+    src/vantage_reactions.cxx
+    include/vantage_reactions.hxx
     src/vantage.cxx
     include/vantage.hxx)
 endif()

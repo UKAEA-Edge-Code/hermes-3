@@ -34,6 +34,7 @@
 #include "../include/vantage_diagnostics.hxx"
 #include "../include/vantage_dmplex.hxx"
 #include "../include/vantage_helperfunctions.hxx"
+#include "../include/vantage_reactions.hxx"
 #include <reactions/reactions.hpp>
 
 #ifndef NESO_PARTICLES_PETSC
@@ -210,7 +211,8 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
   // free the dm numbering map from NESO-Particles -- all useful data is stored in itri_cell_map
   dm_numbering_map.free();
   // label DMPlex boundaries
-  PetscInterface::label_all_dmplex_boundaries(dm, PetscInterface::face_sets_label, 100);
+  PetscInterface::label_all_dmplex_boundaries(dm, PetscInterface::face_sets_label,
+                                              this->boundary_label);
   // diagnose the DMPlex by writing to file
   dmplex_filepath = make_output_path(dmplex_h5_filename, alloptions);
   if (diagnose_vantage) {
@@ -371,6 +373,13 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
         ParticleProp(Sym<INT>("N_CELL"), 1),
         ParticleProp(Sym<REAL>("WEIGHT_V2"), 1),
         ParticleProp(Sym<REAL>("WEIGHT_V"), ndim),
+        // particle properties for surface reactions / reflections in VANTAGE-Reactions
+        ParticleProp(Sym<REAL>("NESO_PARTICLES_BOUNDARY_INTERSECTION_POINT"), ndim),
+        ParticleProp(Sym<REAL>("NESO_PARTICLES_BOUNDARY_NORMAL"), ndim),
+        ParticleProp(Sym<INT>("NESO_PARTICLES_BOUNDARY_METADATA"), 2),
+        ParticleProp(Sym<REAL>("SURFACE_DENSITY_SOURCE"), 1),
+        ParticleProp(Sym<REAL>("SURFACE_MOMENTUM_SOURCE"), ndim),
+        ParticleProp(Sym<REAL>("SURFACE_ENERGY_SOURCE"), 1),
     };
 
     particle_spec_builder.add_particle_spec(additional_props);
@@ -435,6 +444,8 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
     }
     // Add the new particles to the particle group
     A_particle_group->add_particles_local(initial_distribution);
+    // contextual information helper class for making temporary sub groups
+    this->temporary_particle_group_helper = std::make_shared<ParticleGroupTemporary>();
     // Get the number of cells in the kinetic (neutral) mesh owned on this process
     const int num_cells_owned_kinetic_mesh = neso_mesh->get_cell_count();
     // allocate buffer vector for scalar projection/evaluation of NESO-Particles
@@ -647,6 +658,20 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
           std::make_shared<decltype(ionisation_reaction)>(ionisation_reaction));
     }
 
+    // Specular reflection
+
+    auto reflection = specular_reflection<2, 2>(sycl_target, main_species,
+                                                1.0); // rate = seconds? or 1.0?
+    // reaction controller for surface reactions
+    this->surface_reaction_controller = std::make_unique<ReactionController>(
+        std::vector<std::shared_ptr<TransformationWrapper>>{},
+        std::vector<std::shared_ptr<TransformationWrapper>>{});
+    this->surface_reaction_controller->add_reaction(reflection);
+    this->reflection_remove_wrapper = std::make_unique<TransformationWrapper>(
+        std::vector<std::shared_ptr<MarkingStrategy>>{make_direct_marking_strategy(
+            "very_low_weight", [](auto w) { return w[0] < 1e-6; },
+            Access::read(Sym<REAL>("WEIGHT")))},
+        make_transformation_strategy<SimpleRemovalTransformationStrategy>());
     // Recombination reaction
     // ------------------------------------------------------------------------------
 
@@ -732,12 +757,12 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
 
     // Create the boundary interaction objects
     std::map<PetscInt, std::vector<PetscInt>> boundary_groups;
-    // boundary_groups[1] = {100, 200};
-    boundary_groups[1] = {100};
+    // use a single label for the boundary
+    boundary_groups[1] = {this->boundary_label};
 
     b2d = std::make_shared<PetscInterface::BoundaryInteraction2D>(sycl_target, neso_mesh,
                                                                   boundary_groups);
-    reflection = std::make_shared<BoundaryReflection>(ndim, 1.0e-10);
+    boundary_truncation = std::make_shared<BoundaryTruncation>(ndim, 1.0e-6);
   };
 
   // Initialisation
@@ -790,13 +815,28 @@ Vantage::Vantage(std::string name, Options& alloptions, Solver* solver)
   }
 }
 
-void Vantage::apply_boundary_conditions(ParticleSubGroupSharedPtr aa) {
-  auto sub_groups = b2d->post_integration(aa);
-  for (auto& gx : sub_groups) {
-    reflection->execute(gx.second, Sym<REAL>("POSITION"), Sym<REAL>("VELOCITY"),
-                        Sym<REAL>("TSP"), b2d->previous_position_sym);
+void Vantage::apply_boundary_conditions(ParticleSubGroupSharedPtr sg,
+                                        ParticleGroupSharedPtr tmp_sg) {
+  auto groups = b2d->post_integration(sg);
+  for (auto& [gid, reflected_sg] : groups) {
+    copy_ephemeral_dat_to_particle_dat(
+        reflected_sg, BoundaryInteractionSpecification::intersection_point,
+        Sym<REAL>("NESO_PARTICLES_BOUNDARY_INTERSECTION_POINT"));
+
+    copy_ephemeral_dat_to_particle_dat(
+        reflected_sg, BoundaryInteractionSpecification::intersection_normal,
+        Sym<REAL>("NESO_PARTICLES_BOUNDARY_NORMAL"));
+
+    copy_ephemeral_dat_to_particle_dat(
+        reflected_sg, BoundaryInteractionSpecification::intersection_metadata,
+        Sym<INT>("NESO_PARTICLES_BOUNDARY_METADATA"));
+    boundary_truncation->execute(reflected_sg, Sym<REAL>("POSITION"), Sym<REAL>("TSP"),
+                                 b2d->previous_position_sym);
+    this->surface_reaction_controller->apply(reflected_sg, dt, tmp_sg,
+                                             ControllerMode::surface_mode);
   }
-}
+  this->reflection_remove_wrapper->transform(sg);
+};
 
 int VantageMonitor::call(Solver* UNUSED(solver), BoutReal time, int iter,
                          int UNUSED(nout)) {
@@ -814,21 +854,11 @@ int Vantage::advance_vantage(BoutReal UNUSED(time)) {
   // Advection & rest of code
   // ------------------------------------------------------------------------------
 
-  auto lambda_apply_timestep_reset = [&](auto aa) {
-    particle_loop(
-        aa,
-        [=](auto TSP) {
-          TSP.at(0) = 0.0;
-          TSP.at(1) = 0.0;
-        },
-        Access::write(Sym<REAL>("TSP")))
-        ->execute();
-  };
+  auto lambda_apply_timestep_reset = [&](auto aa) { fill(aa, Sym<REAL>("TSP"), 0.0); };
 
   const BoutReal dt_local = this->dt;
 
-  auto lambda_apply_advection_step =
-      [=](ParticleSubGroupSharedPtr iteration_set) -> void {
+  auto lambda_apply_advection_step = [=](auto iteration_set) -> void {
     particle_loop(
         "euler_advection", iteration_set,
         [dt_local](auto VELOCITY, auto POSITION, auto TSP) {
@@ -850,22 +880,35 @@ int Vantage::advance_vantage(BoutReal UNUSED(time)) {
         aa, [dt_local](auto TSP) { return TSP.at(0) < dt_local; },
         Access::read(Sym<REAL>("TSP")));
   };
-  auto lambda_partial_moves_remaining = [&](auto aa) -> bool {
-    const int size = static_cast<int>(get_npart_global(aa));
-    ;
-    return size > 0;
-  };
-  auto lambda_apply_timestep = [&](auto aa) {
+  auto lambda_apply_timestep = [&](ParticleGroupSharedPtr aa) {
+    // create a temporary sub group to permit boundary condition modifications, e.g., reflection
+    auto tmp_sg = this->temporary_particle_group_helper->get(aa);
     lambda_apply_timestep_reset(aa);
     lambda_pre_advection(aa);
     lambda_apply_advection_step(aa);
-    this->apply_boundary_conditions(aa);
-    aa = lambda_find_partial_moves(aa);
-    while (lambda_partial_moves_remaining(aa)) {
-      lambda_pre_advection(aa);
-      lambda_apply_advection_step(aa);
-      this->apply_boundary_conditions(aa);
-      aa = lambda_find_partial_moves(aa);
+    // pass a static particle sub group made from the input particle group
+    this->apply_boundary_conditions(static_particle_sub_group(aa), tmp_sg);
+    // add temporary particles created to the particle group
+    aa->add_particles_local(tmp_sg);
+    // return buffer arrays in tmp_sg to unused state
+    this->temporary_particle_group_helper->restore(aa, tmp_sg);
+    // make a subgroup of particles which have not yet finished their advection
+    ParticleSubGroupSharedPtr bb = lambda_find_partial_moves(aa);
+    // globally, how many particles are in this group, if > 0
+    // particles remain, continue the advection
+    while (get_npart_global(bb) > 0) {
+      // recreate the temporary particle group
+      tmp_sg = this->temporary_particle_group_helper->get(aa);
+      lambda_pre_advection(bb);
+      lambda_apply_advection_step(bb);
+      // pass a static particle sub group made from the input particle group
+      this->apply_boundary_conditions(bb, tmp_sg);
+      // add temporary particles created to the particle group
+      aa->add_particles_local(tmp_sg);
+      // return buffer arrays in tmp_sg to unused state
+      this->temporary_particle_group_helper->restore(aa, tmp_sg);
+      // make a subgroup of particles which have not yet finished their advection
+      bb = lambda_find_partial_moves(aa);
     }
   };
   // Create a ParticleSubGroup from particles that are in a cell with nonzero electron_density.
@@ -886,7 +929,7 @@ int Vantage::advance_vantage(BoutReal UNUSED(time)) {
     particle_time += dt;
     A_particle_group->hybrid_move();
     A_particle_group->cell_move();
-    lambda_apply_timestep(static_particle_sub_group(A_particle_group));
+    lambda_apply_timestep(A_particle_group);
     // update plasma properties on particles based on their new locations
     update_particle_properties_from_plasma(data_transfer, A_particle_group, ion_density,
                                            ion_temperature, ion_velocity,

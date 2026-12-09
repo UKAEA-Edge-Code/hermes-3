@@ -88,7 +88,10 @@ private:
   DM dm;
   std::shared_ptr<PetscInterface::DMPlexInterface> neso_mesh;
   std::shared_ptr<SYCLTarget> sycl_target;
+  // label for DMPlex boundaries
+  const int boundary_label = 100;
   std::shared_ptr<PetscInterface::BoundaryInteraction2D> b2d;
+  std::shared_ptr<BoundaryTruncation> boundary_truncation;
   std::shared_ptr<PetscInterface::DMPlexProjectEvaluateDG> project_eval_dg0;
   std::shared_ptr<PetscInterface::DMPlexMeshCouplerDG0> mesh_coupler_dg0;
   std::vector<REAL> scalar_dof_kinetic_mesh;
@@ -96,10 +99,12 @@ private:
   std::shared_ptr<H5Part> h5part;                  // HDF5 particle output object
   std::shared_ptr<ParticleGroup> A_particle_group; // Particle group for main neutrals
   std::shared_ptr<ParticleGroup> marker_group;     // Particle group for rec markers
+  std::shared_ptr<ParticleGroupTemporary> temporary_particle_group_helper;
 
   // Needed for Vantage::apply_boundary_conditions
   std::shared_ptr<BoundaryReflection> reflection; // Boundary reflection object
-  void apply_boundary_conditions(ParticleSubGroupSharedPtr aa);
+  void apply_boundary_conditions(ParticleSubGroupSharedPtr aa,
+                                 ParticleGroupSharedPtr tmp_sg);
 
   std::shared_ptr<VantageDataTransfer> data_transfer; // Manager for VANTAGE data transfer
   std::unique_ptr<VantageDiagnosticsManager>
@@ -111,6 +116,8 @@ private:
 
   std::unique_ptr<ReactionController> reaction_controller;
   std::unique_ptr<ReactionController> recombination_controller;
+  std::unique_ptr<ReactionController> surface_reaction_controller;
+  std::unique_ptr<TransformationWrapper> reflection_remove_wrapper;
 };
 
 namespace {
