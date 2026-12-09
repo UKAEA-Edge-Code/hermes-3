@@ -113,4 +113,7 @@ TEST_F(VantageTest, CreateComponent) {
 
   Options alloptions = MakeOptions();
   const Vantage component("vantage", alloptions, nullptr);
+
+  // Test that VANTAGE knows its name
+  EXPECT_EQ(component.typeName(), "vantage");
 }
