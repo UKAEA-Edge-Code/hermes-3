@@ -8,7 +8,6 @@
 #include "fake_solver.hxx"
 #include "guarded_options.hxx"
 #include "permissions.hxx"
-#include <bout/bout_types.hxx>
 #include <bout/boutexception.hxx>
 #include <bout/field_factory.hxx> // For generating functions
 
@@ -755,48 +754,6 @@ struct ConcreteComponentTests : public ComponentTest,
   ConcreteComponentTests()
       : ComponentTest(), typname(GetParam()), options(base_options.copy()) {
     Options::root()["mesh:paralleltransform:type"] = "identity";
-    const std::string Rxystr = "1 + x";
-    const std::string Zxystr = "y";
-    const BoutReal dx = 1.0; // unclear why dx is not as below
-    // const BoutReal dx = 1.0 / (bout::globals::mesh->GlobalNxNoBoundaries);
-    const BoutReal dy = 1.0; // unclear why dy is not as below
-    // const BoutReal dy = 2.0 * std::numbers::pi / (bout::globals::mesh->GlobalNyNoBoundaries);
-    static_cast<FakeMesh*>(bout::globals::mesh)
-        ->setGridDataSource(new FakeGridDataSource{{
-            {"Rxy", FieldFactory::get()->create2D(Rxystr, Options::getRoot(),
-                                                  bout::globals::mesh)},
-            {"Zxy", FieldFactory::get()->create2D(Zxystr, Options::getRoot(),
-                                                  bout::globals::mesh)},
-            {"hthe", 1.0},
-            {"Bpxy", 1.0},
-            {"Bxy", 1.0},
-            {"external_apar", 1.0},
-            // corners for Vantage component construction
-            {"Rxy_corners",
-             FieldFactory::get()->create2D(fmt::format("{} - {}", Rxystr, 0.5 * dx),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Rxy_lower_right_corners",
-             FieldFactory::get()->create2D(fmt::format("{} + {}", Rxystr, 0.5 * dx),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Rxy_upper_left_corners",
-             FieldFactory::get()->create2D(fmt::format("{} - {}", Rxystr, 0.5 * dx),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Rxy_upper_right_corners",
-             FieldFactory::get()->create2D(fmt::format("{} + {}", Rxystr, 0.5 * dx),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Zxy_corners",
-             FieldFactory::get()->create2D(fmt::format("{} - {}", Zxystr, 0.5 * dy),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Zxy_lower_right_corners",
-             FieldFactory::get()->create2D(fmt::format("{} - {}", Zxystr, 0.5 * dy),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Zxy_upper_left_corners",
-             FieldFactory::get()->create2D(fmt::format("{} + {}", Zxystr, 0.5 * dy),
-                                           Options::getRoot(), bout::globals::mesh)},
-            {"Zxy_upper_right_corners",
-             FieldFactory::get()->create2D(fmt::format("{} + {}", Zxystr, 0.5 * dy),
-                                           Options::getRoot(), bout::globals::mesh)},
-        }});
     if (required_params.isSection(typname)) {
       options[objname] = required_params[typname].copy();
     }
@@ -810,17 +767,12 @@ struct ConcreteComponentTests : public ComponentTest,
 
 const Options ConcreteComponentTests::base_options{
     {"units",
-     {
-         {"eV", 1.0},
-         {"meters", 1.0},
-         {"seconds", 1.0},
-         {"inv_meters_cubed", 1.0},
-         {"Tesla", 1.0},
-     }},
-    {"mesh", {{"length", 1}, {"paralleltransform", {{"type", "identity"}}}}},
-    // do not write DMPlex to file since data/ dir does not exist
-    {"dmplex", {{"diagnose_dmplex", false}}},
-};
+     {{"eV", 1.0},
+      {"meters", 1.0},
+      {"seconds", 1.0},
+      {"inv_meters_cubed", 1.0},
+      {"Tesla", 1.0}}},
+    {"mesh", {{"length", 1}, {"paralleltransform", {{"type", "identity"}}}}}};
 const Options ConcreteComponentTests::required_params{
     {"detachment_controller",
      {{"detachment_front_setpoint", 0.},
@@ -848,13 +800,16 @@ const Options ConcreteComponentTests::required_params{
     {"transform", {{"transforms", ""}}},
     {"upstream_density_feedback", {{"density_upstream", 1.}}},
     {"zero_current", {{"charge", 1.}}},
-    // do not write vantage diagnostics as data/ dir does not exist
-    {"vantage", {{"initial_neutral_density", "1"}, {"diagnose_vantage", false}}},
 };
 
 // Check the result of the Component::typeName() function is the
 // same as the type name used to create the component.
 TEST_P(ConcreteComponentTests, CheckComponentTypeName) {
+  // VANTAGE unit tests are separate due to its 2D grid requirement.
+  // See test_vantage for component construction and name tests.
+  if (typname == "vantage") {
+    GTEST_SKIP();
+  }
   auto component =
       ComponentFactory::getInstance().create(typname, objname, options, &solver);
   EXPECT_EQ(component->typeName(), typname);
